@@ -1,6 +1,9 @@
 use super::{NetworkService, PortInfo};
 use crate::config::DnsSettings;
-use std::{collections::BTreeMap, process::Command};
+use std::{
+    collections::{BTreeMap, HashMap},
+    process::Command,
+};
 
 const NETWORKSETUP: &str = "/usr/sbin/networksetup";
 const OSASCRIPT: &str = "/usr/bin/osascript";
@@ -148,6 +151,60 @@ pub fn set_dns_settings_many(settings: &BTreeMap<String, DnsSettings>) -> Result
     Ok(())
 }
 
+fn format_started(year: &str, month: &str, day: &str, time: &str) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let month = MONTHS
+        .iter()
+        .position(|name| *name == month)
+        .map_or(0, |index| index + 1);
+    let day = day.parse::<u32>().unwrap_or(0);
+    let time = time.split(':').take(2).collect::<Vec<_>>().join(":");
+    format!("{year}-{month:02}-{day:02} {time}")
+}
+
+/// Resolves start time and executable path for the given PIDs in one `ps` call.
+fn process_details(pids: &[u32]) -> HashMap<u32, (String, String)> {
+    let mut details = HashMap::new();
+    if pids.is_empty() {
+        return details;
+    }
+    let list = pids
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let Ok(output) = Command::new("/bin/ps")
+        .env("LC_ALL", "C")
+        .args(["-p", &list, "-o", "pid=,lstart=,comm="])
+        .output()
+    else {
+        return details;
+    };
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let mut parts = line.split_whitespace();
+        let Some(pid) = parts.next().and_then(|field| field.parse::<u32>().ok()) else {
+            continue;
+        };
+        let (Some(_weekday), Some(month), Some(day), Some(time), Some(year)) = (
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+        ) else {
+            continue;
+        };
+        let command = parts.collect::<Vec<_>>().join(" ");
+        if command.is_empty() {
+            continue;
+        }
+        details.insert(pid, (format_started(year, month, day, time), command));
+    }
+    details
+}
+
 pub fn list_ports() -> Result<Vec<PortInfo>, String> {
     let output = Command::new(LSOF)
         .args(["-nP", "-iTCP", "-sTCP:LISTEN", "-iUDP"])
@@ -202,8 +259,26 @@ pub fn list_ports() -> Result<Vec<PortInfo>, String> {
             } else {
                 address
             },
+            user: fields[2].to_owned(),
+            command: String::new(),
+            started: String::new(),
         };
         ports.insert((port, pid, protocol, info.address.clone()), info);
+    }
+
+    let mut pids: Vec<u32> = ports.values().map(|info| info.pid).collect();
+    pids.sort_unstable();
+    pids.dedup();
+    let details = process_details(&pids);
+    for info in ports.values_mut() {
+        let Some((started, command)) = details.get(&info.pid) else {
+            continue;
+        };
+        info.started = started.clone();
+        info.command = command.clone();
+        if let Some(name) = command.rsplit('/').next().filter(|name| !name.is_empty()) {
+            info.process = name.to_owned();
+        }
     }
 
     let mut result: Vec<_> = ports.into_values().collect();

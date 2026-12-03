@@ -14,6 +14,9 @@ pub struct PortInfo {
     pub pid: u32,
     pub process: String,
     pub address: String,
+    pub user: String,
+    pub command: String,
+    pub started: String,
 }
 
 #[cfg(target_os = "macos")]

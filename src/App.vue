@@ -7,10 +7,11 @@ import {
   LockKeyhole, Minus, Pencil, Plus, RotateCw, Search, Server, ShieldCheck, Trash2, Wifi, X,
 } from 'lucide-vue-next'
 import { listen } from '@tauri-apps/api/event'
+import { getVersion } from '@tauri-apps/api/app'
 
 type DnsConfig = { name: string; servers: string[]; is_default: boolean; is_current: boolean }
 type NetworkService = { name: string; device: string; active: boolean }
-type PortInfo = { protocol: string; port: number; pid: number; process: string; address: string }
+type PortInfo = { protocol: string; port: number; pid: number; process: string; address: string; user: string; command: string; started: string }
 type Bootstrap = {
   configs: DnsConfig[]
   services: NetworkService[]
@@ -23,6 +24,7 @@ type ConfigStore = { configs: DnsConfig[]; original: string[] | null; backup?: R
 type PasswordSummary = { id: string; applicationName: string; username: string }
 
 const activeTab = ref<'dns' | 'ports' | 'passwords'>('dns')
+const appVersion = ref('')
 const booting = ref(true)
 const busy = ref(false)
 const loadingPorts = ref(false)
@@ -74,7 +76,7 @@ const filteredPorts = computed(() => {
   const query = search.value.trim().toLowerCase()
   if (!query) return ports.value
   return ports.value.filter((port) =>
-    [port.port, port.protocol, port.address, port.process, port.pid].join(' ').toLowerCase().includes(query),
+    [port.port, port.protocol, port.address, port.process, port.pid, port.user, port.command, port.started].join(' ').toLowerCase().includes(query),
   )
 })
 const filteredPasswordEntries = computed(() => {
@@ -136,6 +138,11 @@ async function refreshAll(silent = false) {
 }
 
 onMounted(async () => {
+  try {
+    appVersion.value = await getVersion()
+  } catch {
+    appVersion.value = '未知'
+  }
   try {
     unlistenTrayNotice = await listen<{ success: boolean; message: string }>(
       'tray-switch-result',
@@ -663,7 +670,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleShortcut))
       <div class="port-toolbar">
         <label class="search-field">
           <Search :size="15" />
-          <input v-model="search" placeholder="搜索端口、进程、PID 或地址" aria-label="搜索端口" />
+          <input v-model="search" placeholder="搜索端口、进程、用户、路径或 PID" aria-label="搜索端口" />
           <button v-if="search" class="clear-search" type="button" title="清除搜索" @click="search = ''"><X :size="13" /></button>
           <kbd>⌘ F</kbd>
         </label>
@@ -671,14 +678,16 @@ onUnmounted(() => window.removeEventListener('keydown', handleShortcut))
       </div>
       <div class="port-table-wrap">
         <table class="port-table">
-          <thead><tr><th>协议</th><th>本地地址</th><th>端口</th><th>进程</th><th>PID</th><th></th></tr></thead>
+          <thead><tr><th>协议</th><th>本地地址</th><th>端口</th><th>进程</th><th>用户</th><th>PID</th><th>启动时间</th><th></th></tr></thead>
           <tbody>
             <tr v-for="(port, index) in filteredPorts" :key="`${port.pid}-${port.protocol}-${port.port}-${port.address}-${index}`">
               <td><span :class="['protocol-pill', port.protocol.toLowerCase()]">{{ port.protocol }}</span></td>
               <td class="mono address-cell">{{ port.address }}</td>
               <td class="mono port-cell">{{ port.port }}</td>
-              <td class="process-cell"><Server :size="14" />{{ port.process }}</td>
+              <td class="process-cell" :title="port.command"><Server :size="14" />{{ port.process }}</td>
+              <td class="user-cell" :title="port.user">{{ port.user || '—' }}</td>
               <td class="mono pid-cell">{{ port.pid }}</td>
+              <td class="mono started-cell">{{ port.started || '—' }}</td>
               <td class="row-action"><button class="icon-button terminate-button" title="结束进程" @click="terminateTarget = port"><X :size="15" /></button></td>
             </tr>
           </tbody>
@@ -774,7 +783,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleShortcut))
 
     <footer class="statusbar">
       <span><span class="status-indicator"></span>{{ activeTab === 'passwords' ? '查看的密码将在 20 秒后自动隐藏' : '本机状态每 5 秒更新' }}</span>
-      <span>moler <span class="version">0.1.0</span></span>
+      <span>moler <span class="version" title="当前应用版本">{{ appVersion }}</span></span>
     </footer>
 
     <div v-if="configEditorOpen" class="modal-backdrop" @click.self="closeConfigEditor">
@@ -833,7 +842,8 @@ onUnmounted(() => window.removeEventListener('keydown', handleShortcut))
       <section class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="terminate-title">
         <div class="dialog-icon danger"><X :size="18" /></div>
         <h2 id="terminate-title">结束占用进程？</h2>
-        <p><strong>{{ terminateTarget.process }}</strong>（PID {{ terminateTarget.pid }}）正在占用 {{ terminateTarget.protocol }} 端口 {{ terminateTarget.port }}。</p>
+        <p><strong>{{ terminateTarget.process }}</strong>（PID {{ terminateTarget.pid }}{{ terminateTarget.user ? `，用户 ${terminateTarget.user}` : '' }}）正在占用 {{ terminateTarget.protocol }} 端口 {{ terminateTarget.port }}。</p>
+        <p v-if="terminateTarget.command" class="dialog-path">{{ terminateTarget.command }}</p>
         <div class="dialog-actions"><button class="button secondary" :disabled="busy" @click="terminateTarget = null">取消</button><button class="button danger-button" :disabled="busy" @click="terminateProcess">结束进程</button></div>
       </section>
     </div>

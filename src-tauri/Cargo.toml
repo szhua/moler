@@ -1,6 +1,6 @@
 [package]
 name = "dns-switcher"
-version = "0.1.0"
+version = "0.1.1"
 description = "Desktop DNS and port manager"
 authors = ["DNS Switcher"]
 edition = "2021"

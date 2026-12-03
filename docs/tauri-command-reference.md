@@ -41,7 +41,7 @@ JSON 导入最多接受 500 个配置、文件最大 2 MB。名称长度为 1 �
 | `list_ports` | 无 | 列出 TCP 监听端口和 UDP 端点。 |
 | `terminate_process` | `pid`, `port` | 重新验证目标占用后结束进程；权限不足时请求系统授权。 |
 
-端口结果包含 `protocol`、`port`、`pid`、`process` 和 `address`。
+端口结果包含 `protocol`、`port`、`pid`、`process`、`address`、`user`、`command`（可执行文件路径）和 `started`（进程启动时间）。
 
 ## 密码库
 
